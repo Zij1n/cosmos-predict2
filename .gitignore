@@ -200,3 +200,14 @@ cython_debug/
 /examples/**/checkpoints
 /examples/**/output
 /examples/**/datasets
+bridge/
+bridge/annotation/test/0.json
+cloth_folding/annotation/train/0.json
+cloth_folding/
+logs/
+*.out
+*.mp4
+eval_outputs
+bridge_train_data.tar.gz
+*.err
+.vscode/

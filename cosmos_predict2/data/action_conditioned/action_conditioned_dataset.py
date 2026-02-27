@@ -61,6 +61,9 @@ class ActionConditionedDataset(Dataset):
         do_evaluate=False,
         load_t5_embeddings=False,
         load_action=True,
+        use_precomputed_action=False,
+        precomputed_action_key="action",
+        precomputed_action_scale=None,
         mode="train",
     ):
         """Dataset class for loading 3D robot action-conditioned data.
@@ -85,6 +88,9 @@ class ActionConditionedDataset(Dataset):
             do_evaluate (bool, optional): Whether in evaluation mode. Defaults to False.
             load_t5_embeddings (bool, optional): Whether to load T5 embeddings. Defaults to False.
             load_action (bool, optional): Whether to load actions. Defaults to True.
+            use_precomputed_action (bool, optional): Whether to use precomputed actions from annotation file.
+            precomputed_action_key (str, optional): Key for precomputed actions in annotation. Defaults to "action".
+            precomputed_action_scale (list|None, optional): Optional scale to apply to precomputed action.
             mode (str, optional): Dataset mode - 'train', 'val' or 'test'. Defaults to 'train'.
 
         The dataset loads robot trajectories and computes:
@@ -123,6 +129,9 @@ class ActionConditionedDataset(Dataset):
         self.pre_encode = pre_encode
         self.load_t5_embeddings = load_t5_embeddings
         self.load_action = load_action
+        self.use_precomputed_action = use_precomputed_action
+        self.precomputed_action_key = precomputed_action_key
+        self.precomputed_action_scale = precomputed_action_scale
 
         self.cam_ids = cam_ids
         self.accumulate_action = accumulate_action
@@ -340,12 +349,35 @@ class ActionConditionedDataset(Dataset):
             frame_ids = sample["frame_ids"]
             with open(ann_file) as f:
                 label = json.load(f)
-            arm_states, gripper_states = self._get_robot_states(label, frame_ids)
-            actions = self._get_actions(arm_states, gripper_states, self.accumulate_action)
-            actions *= self.c_act_scaler
+            arm_states = None
+            gripper_states = None
+            if self.load_action and not self.use_precomputed_action:
+                arm_states, gripper_states = self._get_robot_states(label, frame_ids)
 
             data = dict()
             if self.load_action:
+                if self.use_precomputed_action:
+                    if self.precomputed_action_key not in label:
+                        raise KeyError(
+                            f"Missing precomputed action key '{self.precomputed_action_key}' in {ann_file}."
+                        )
+                    actions_all = np.array(label[self.precomputed_action_key])
+                    if actions_all.ndim == 1:
+                        actions_all = actions_all[:, None]
+                    action_indices = np.array(frame_ids[:-1], dtype=int)
+                    max_index = int(action_indices.max()) if action_indices.size else -1
+                    if actions_all.shape[0] <= max_index:
+                        raise IndexError(
+                            f"Precomputed action length {actions_all.shape[0]} is too short for index {max_index}."
+                        )
+                    actions = actions_all[action_indices]
+                    actions = torch.from_numpy(actions)
+                    if self.precomputed_action_scale is not None:
+                        scale = torch.as_tensor(self.precomputed_action_scale, dtype=actions.dtype)
+                        actions = actions * scale
+                else:
+                    actions = self._get_actions(arm_states, gripper_states, self.accumulate_action)
+                    actions *= self.c_act_scaler
                 data["action"] = actions.float()
 
             if self.pre_encode:

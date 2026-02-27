@@ -47,6 +47,7 @@ REPO_ID_MAPPING = {
     "google-t5/t5-11b": "90f37703b3334dfe9d2b009bfcbfbf1ac9d28ea3",
     "meta-llama/Llama-Guard-3-8B": "7327bd9f6efbbe6101dc6cc4736302b3cbb6e425",
     "nvidia/Cosmos-Guardrail1": "d6d4bfa899a71454a700907664f3e88f503950cf",
+    "nvidia/Cosmos-Predict2-2B-Sample-Action-Conditioned": "1d2b0a920e76ca913f216427abe5b97633806143",
     "nvidia/Cosmos-Predict2-14B-Sample-GR00T-Dreams-DROID": "ebc29d30a3fab504bcc779a85bca073d14ad39f9",
     "nvidia/Cosmos-Predict2-14B-Sample-GR00T-Dreams-GR1": "926f34dd83860c5406ab4b400e156c3fd6fe6c0d",
     "nvidia/Cosmos-Predict2-14B-Text2Image": "015332720f70dd7b497c1cff9fd0c936a77f160b",
@@ -93,7 +94,7 @@ def parse_args():
         "--fps",
         nargs="*",
         default=["16"],
-        choices=["10", "16"],
+        choices=["4", "10", "16"],
         help="Which fps to download. This is only for Video2World models and will be ignored for other model_types",
     )
     parser.add_argument(
@@ -165,7 +166,12 @@ def main(args):
         download("nvidia/Cosmos-Predict2-2B-Multiview", allow_patterns="*.pt")
 
     if "sample_action_conditioned" in args.model_types:
-        if "2B" in args.model_sizes and "480" in args.resolution and "4" in args.fps:
+        if "2B" in args.model_sizes:
+            if "4" not in args.fps or "480" not in args.resolution:
+                print(
+                    "Sample Action Conditioned model is only available for 2B model size at 480P and 4FPS. "
+                    "Downloading the available 480P/4FPS checkpoint."
+                )
             download("nvidia/Cosmos-Predict2-2B-Sample-Action-Conditioned")
         else:
             print("Sample Action Conditioned model is only available for 2B model size, 480P and 4FPS. Skipping...")

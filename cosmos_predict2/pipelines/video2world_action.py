@@ -138,6 +138,61 @@ class Video2WorldActionConditionedPipeline(Video2WorldPipeline):
                     state_dict_dit_compatible[k[len(prefix_to_load) :]] = v
                 else:
                     state_dict_dit_compatible[k] = v
+            model_state_dict = pipe.dit.state_dict()
+            mismatched_shape_keys = []
+            for k, v in list(state_dict_dit_compatible.items()):
+                if k not in model_state_dict:
+                    continue
+                if model_state_dict[k].shape != v.shape:
+                    mismatched_shape_keys.append((k, tuple(v.shape), tuple(model_state_dict[k].shape)))
+
+            def _is_allowed_mismatch_key(key: str) -> bool:
+                # Action embedders can legitimately change when users override action_dim.
+                if key.startswith("action_embedder_"):
+                    return True
+                # _extra_state is auxiliary serialization metadata in some norm layers and can differ across builds.
+                if key.endswith("._extra_state") or key == "_extra_state":
+                    return True
+                return False
+
+            non_action_mismatches = [item for item in mismatched_shape_keys if not _is_allowed_mismatch_key(item[0])]
+            if non_action_mismatches:
+                mismatch_lines = [
+                    f"{k}: checkpoint={ckpt_shape}, model={model_shape}"
+                    for k, ckpt_shape, model_shape in non_action_mismatches
+                ]
+                raise RuntimeError(
+                    "Unexpected shape mismatch when loading DiT checkpoint:\n" + "\n".join(mismatch_lines)
+                )
+
+            skipped_extra_state = []
+            skipped_action_embedder = []
+            for k, ckpt_shape, model_shape in mismatched_shape_keys:
+                if k.endswith("._extra_state") or k == "_extra_state":
+                    skipped_extra_state.append((k, ckpt_shape, model_shape))
+                elif k.startswith("action_embedder_"):
+                    skipped_action_embedder.append((k, ckpt_shape, model_shape))
+                else:
+                    # Should be unreachable due to non_action_mismatches guard above.
+                    log.warning(
+                        f"Skipping checkpoint tensor '{k}' due to known shape mismatch "
+                        f"(checkpoint={ckpt_shape}, model={model_shape})."
+                    )
+                del state_dict_dit_compatible[k]
+
+            if skipped_extra_state or skipped_action_embedder:
+                log.warning(
+                    "Skipped "
+                    f"{len(skipped_extra_state) + len(skipped_action_embedder)} checkpoint tensors during DiT load: "
+                    f"{len(skipped_extra_state)} auxiliary _extra_state entries and "
+                    f"{len(skipped_action_embedder)} action_embedder tensors with action_dim mismatch."
+                )
+            for k, ckpt_shape, model_shape in skipped_action_embedder:
+                log.warning(
+                    f"Action embedder tensor '{k}' reinitialized due to action_dim mismatch "
+                    f"(checkpoint={ckpt_shape}, model={model_shape})."
+                )
+
             pipe.dit.load_state_dict(state_dict_dit_compatible, strict=False, assign=True)
             del state_dict, state_dict_dit_compatible
             log.success(f"Successfully loaded DiT from {dit_path}")

@@ -523,9 +523,14 @@ class Video2WorldPipeline(BasePipeline):
                     original_length = video.shape[2]
                     if original_length != expected_length:
                         # video in [B C T H W] format
-                        start_frame = np.random.randint(0, original_length - expected_length)
-                        end_frame = start_frame + expected_length
-                        video = video[:, :, start_frame:end_frame, :, :]
+                        if original_length < expected_length:
+                            pad_len = expected_length - original_length
+                            pad_frames = video[:, :, -1:, :, :].repeat(1, 1, pad_len, 1, 1)
+                            video = torch.cat([video, pad_frames], dim=2)
+                        else:
+                            start_frame = np.random.randint(0, original_length - expected_length)
+                            end_frame = start_frame + expected_length
+                            video = video[:, :, start_frame:end_frame, :, :]
                     return video
 
                 expected_length = self.tokenizer.get_pixel_num_frames(self.config.state_t)

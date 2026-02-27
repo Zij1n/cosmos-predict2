@@ -27,6 +27,11 @@ train_annotation_path = os.path.join(base_path, "annotation/train")
 val_annotation_path = os.path.join(base_path, "annotation/val")
 test_annotation_path = os.path.join(base_path, "annotation/test")
 
+cloth_folding_base_path = "./cloth_folding/"
+cloth_folding_train_annotation_path = os.path.join(cloth_folding_base_path, "annotation/train")
+cloth_folding_val_annotation_path = os.path.join(cloth_folding_base_path, "annotation/train")
+cloth_folding_test_annotation_path = os.path.join(cloth_folding_base_path, "annotation/test")
+
 
 bridge_train_dataset = L(ActionConditionedDataset)(
     train_annotation_path=train_annotation_path,
@@ -57,6 +62,37 @@ bridge_val_dataset = L(ActionConditionedDataset)(
 )
 
 
+cloth_folding_train_dataset = L(ActionConditionedDataset)(
+    train_annotation_path=cloth_folding_train_annotation_path,
+    val_annotation_path=cloth_folding_val_annotation_path,
+    test_annotation_path=cloth_folding_test_annotation_path,
+    video_path=cloth_folding_base_path,
+    sequence_interval=1,
+    num_frames=13,
+    cam_ids=[0],
+    accumulate_action=False,
+    video_size=[480, 640],
+    val_start_frame_interval=1,
+    mode="train",
+    use_precomputed_action=True,
+)
+
+cloth_folding_val_dataset = L(ActionConditionedDataset)(
+    train_annotation_path=cloth_folding_train_annotation_path,
+    val_annotation_path=cloth_folding_val_annotation_path,
+    test_annotation_path=cloth_folding_test_annotation_path,
+    video_path=cloth_folding_base_path,
+    sequence_interval=1,
+    num_frames=13,
+    cam_ids=[0],
+    accumulate_action=False,
+    video_size=[480, 640],
+    val_start_frame_interval=1,
+    mode="val",
+    use_precomputed_action=True,
+)
+
+
 def get_sampler(dataset):
     return DistributedSampler(
         dataset,
@@ -81,6 +117,20 @@ bridge_val_dataloader = L(DataLoader)(
     drop_last=True,
 )
 
+cloth_folding_train_dataloader = L(DataLoader)(
+    dataset=cloth_folding_train_dataset,
+    sampler=L(get_sampler)(dataset=cloth_folding_train_dataset),
+    batch_size=1,
+    drop_last=True,
+)
+
+cloth_folding_val_dataloader = L(DataLoader)(
+    dataset=cloth_folding_val_dataset,
+    sampler=L(get_sampler)(dataset=cloth_folding_val_dataset),
+    batch_size=1,
+    drop_last=True,
+)
+
 
 def register_training_and_val_data_action_conditioned():
     cs = ConfigStore.instance()
@@ -97,4 +147,16 @@ def register_training_and_val_data_action_conditioned():
         package="dataloader_val",
         name="bridge_val",
         node=bridge_val_dataloader,
+    )
+    cs.store(
+        group="dataloader_train",
+        package="dataloader_train",
+        name="cloth_folding_train",
+        node=cloth_folding_train_dataloader,
+    )
+    cs.store(
+        group="dataloader_val",
+        package="dataloader_val",
+        name="cloth_folding_val",
+        node=cloth_folding_val_dataloader,
     )

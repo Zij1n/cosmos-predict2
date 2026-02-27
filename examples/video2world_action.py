@@ -36,13 +36,40 @@ from imaginaire.utils import distributed, log, misc
 from imaginaire.utils.io import save_image_or_video
 
 
-def get_action_sequence(annotation_path):
+def _parse_action_scale(action_scale: str | None) -> np.ndarray | None:
+    if not action_scale:
+        return None
+    parts = [p.strip() for p in action_scale.split(",") if p.strip()]
+    if not parts:
+        return None
+    return np.array([float(p) for p in parts], dtype=float)
+
+
+def get_action_sequence(annotation_path, use_precomputed_action=False, action_key="action", action_scale=None):
     with open(annotation_path) as file:
         data = json.load(file)
 
+    if use_precomputed_action:
+        if action_key not in data:
+            raise KeyError(f"Missing action key '{action_key}' in {annotation_path}")
+        action = np.array(data[action_key])
+        if action.ndim == 1:
+            action = action[:, None]
+        if action_scale is not None:
+            action = action * action_scale
+        return action
+
     # rescale the action to the original scale
     action_ee = np.array(data["action"])[:, :6] * 20
-    gripper = np.array(data["continuous_gripper_state"])[1:, None]
+    gripper_raw = np.array(data["continuous_gripper_state"])
+    if gripper_raw.shape[0] == action_ee.shape[0] + 1:
+        gripper = gripper_raw[1:, None]
+    else:
+        gripper = gripper_raw[:, None]
+        if gripper.shape[0] != action_ee.shape[0]:
+            min_len = min(gripper.shape[0], action_ee.shape[0])
+            action_ee = action_ee[:min_len]
+            gripper = gripper[:min_len]
 
     # concatenate the end-effector displacement and gripper width
     action = np.concatenate([action_ee, gripper], axis=1)
@@ -112,13 +139,38 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--disable_prompt_refiner", action="store_true", help="Disable prompt refiner that enhances short prompts"
     )
+    parser.add_argument(
+        "--use_precomputed_action",
+        action="store_true",
+        help="Use precomputed actions from the annotation file instead of computing from state/gripper.",
+    )
+    parser.add_argument(
+        "--action_key",
+        type=str,
+        default="action",
+        help="Key to load precomputed action from the annotation JSON.",
+    )
+    parser.add_argument(
+        "--action_scale",
+        type=str,
+        default="",
+        help="Comma-separated scale factors to apply to precomputed actions (e.g., '20,20,20,20,20,20,1').",
+    )
+    parser.add_argument(
+        "--action_dim",
+        type=int,
+        default=0,
+        help="Override action_dim in the model config (expected = chunk_size * action_feature_dim).",
+    )
     return parser.parse_args()
 
 
-def setup_pipeline(args: argparse.Namespace):
+def setup_pipeline(args: argparse.Namespace, action_dim: int | None = None):
     resolution = "480"
     fps = 4
     config = get_cosmos_predict2_action_conditioned_pipeline(model_size=args.model_size, resolution=resolution, fps=fps)
+    if action_dim:
+        config.net.action_dim = action_dim
     if hasattr(args, "dit_path") and args.dit_path:
         dit_path = args.dit_path
     else:
@@ -172,9 +224,8 @@ def read_first_frame(video_path):
 
 
 def process_single_generation(
-    pipe, input_path, input_annotation, output_path, guidance, seed, chunk_size, autoregressive
+    pipe, input_path, input_annotation, output_path, guidance, seed, chunk_size, autoregressive, actions
 ):
-    actions = get_action_sequence(input_annotation)
     first_frame = read_first_frame(input_path)
 
     log.info(f"Running Video2WorldPipeline\ninput: {input_path}")
@@ -227,6 +278,7 @@ def generate_video(args: argparse.Namespace, pipe: Video2WorldActionConditionedP
         seed=args.seed,
         chunk_size=args.chunk_size,
         autoregressive=args.autoregressive,
+        actions=args.actions,
     )
     return
 
@@ -241,8 +293,27 @@ def cleanup_distributed():
 
 if __name__ == "__main__":
     args = parse_args()
+    action_scale = _parse_action_scale(args.action_scale)
+    actions = get_action_sequence(
+        args.input_annotation,
+        use_precomputed_action=args.use_precomputed_action,
+        action_key=args.action_key,
+        action_scale=action_scale,
+    )
+    args.actions = actions
+    inferred_action_dim = None
+    if args.use_precomputed_action:
+        inferred_action_dim = int(actions.shape[1] * args.chunk_size)
+        if args.action_dim and args.action_dim != inferred_action_dim:
+            log.warning(
+                f"Provided action_dim ({args.action_dim}) does not match inferred action_dim "
+                f"({inferred_action_dim}). Using provided value."
+            )
+            inferred_action_dim = args.action_dim
+    elif args.action_dim:
+        inferred_action_dim = args.action_dim
     try:
-        pipe = setup_pipeline(args)
+        pipe = setup_pipeline(args, action_dim=inferred_action_dim)
         generate_video(args, pipe)
     finally:
         # Make sure to clean up the distributed environment
